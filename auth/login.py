@@ -29,6 +29,12 @@ def verificar_credenciales(email, password):
         timeout=10,
     )
     if resp.status_code != 200:
+        # Solo en el registro del servidor; al usuario se le muestra un mensaje genérico.
+        try:
+            motivo = resp.json().get('error', {}).get('message')
+        except ValueError:
+            motivo = resp.text[:200]
+        logger.warning('Login rechazado por Firebase: %s', motivo)
         return None
     return resp.json().get('localId')
 

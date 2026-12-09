@@ -1,6 +1,8 @@
 # Credenciales: nunca subirlas al repositorio
 firebase_credentials.json
 *credentials*.json
+*adminsdk*.json
+claves/
 .env
 
 # Python
