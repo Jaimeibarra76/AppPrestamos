@@ -58,6 +58,7 @@
     <div class="container mt-5">
         <h2>Agregar Nuevo Préstamo</h2>
         <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="form-group">
                 <label for="cliente_id">Cliente</label>
                 <select class="form-control" id="cliente_id" name="cliente_id" required>

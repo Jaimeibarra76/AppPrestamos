@@ -1,62 +1,94 @@
-from flask import Blueprint, render_template, request, redirect, url_for, flash,session
-import firebase_admin
-from firebase_admin import credentials, auth
-from config.firebase_config import obtener_clientes  # Asegúrate de importar la función
-from config.firebase_config import agregar_cliente,db  # Importa la función aquí  # Asegúrate de que esto esté al principio del archivo
+import logging
+import os
 
+import requests
+from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+from firebase_admin import auth
+from config.firebase_config import obtener_clientes, agregar_cliente, db
+from auth.seguridad import login_required, cliente_del_asesor
 
+logger = logging.getLogger(__name__)
 
+# Endpoint de Firebase Authentication que comprueba email + contraseña.
+# Necesita la "Clave de API web" del proyecto (Configuración del proyecto → General).
+FIREBASE_SIGNIN_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword'
 
 # Crea un blueprint para el módulo de autenticación
 auth_bp = Blueprint('auth', __name__)
 
+
+def verificar_credenciales(email, password):
+    """Devuelve el UID si el email y la contraseña son correctos; si no, None."""
+    api_key = os.environ.get('FIREBASE_API_KEY')
+    if not api_key:
+        raise RuntimeError('La variable de entorno FIREBASE_API_KEY no está configurada.')
+    resp = requests.post(
+        FIREBASE_SIGNIN_URL,
+        params={'key': api_key},
+        json={'email': email, 'password': password, 'returnSecureToken': True},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        return None
+    return resp.json().get('localId')
+
+
+@auth_bp.route('/')
+def index():
+    return redirect(url_for('auth.home'))
+
+
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login_view():
     if request.method == 'POST':
-        email = request.form['email']
-        password = request.form['password']
+        email = request.form.get('email', '').strip()
+        password = request.form.get('password', '')
         try:
-            # Intenta iniciar sesión con el email y la contraseña
-            user = auth.get_user_by_email(email)
-            session['user_id'] = user.uid 
-            
-            # Aquí deberías manejar la verificación de la contraseña
-            print(f'user------{user.uid}')
-            # Firebase no permite verificar la contraseña directamente
-            flash('Inicio de sesión exitoso', 'success')
-            return redirect(url_for('auth.home'))  # Redirige a la página de inicio
-        except Exception as e:
-            flash('Error en el inicio de sesión: {}'.format(str(e)), 'danger')
+            uid = verificar_credenciales(email, password)
+        except Exception:
+            logger.exception('Fallo al contactar con Firebase Auth')
+            flash('No se pudo iniciar sesión en este momento. Inténtalo más tarde.', 'danger')
+            return render_template('login.html')
+
+        if not uid:
+            flash('Correo o contraseña incorrectos', 'danger')
+            return render_template('login.html')
+
+        session.clear()  # Evita reutilizar una sesión anterior
+        session['user_id'] = uid
+        flash('Inicio de sesión exitoso', 'success')
+        return redirect(url_for('auth.home'))
     return render_template('login.html')
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
+@login_required
 def register():
     if request.method == 'POST':
-        email = request.form['email']
-        password = request.form['password']
+        email = request.form.get('email', '').strip()
+        password = request.form.get('password', '')
         try:
             # Crea un nuevo usuario con el email y la contraseña
-            user = auth.create_user(
-                email=email,
-                password=password
-            )
-            flash('Registro exitoso. Puedes iniciar sesión ahora.', 'success')
-            return redirect(url_for('auth.login_view'))  # Redirige a la página de login
-        except Exception as e:
-            flash('Error en el registro: {}'.format(str(e)), 'danger')
+            auth.create_user(email=email, password=password)
+            flash('Asesor registrado correctamente.', 'success')
+            return redirect(url_for('auth.home'))
+        except auth.EmailAlreadyExistsError:
+            flash('Ya existe un usuario con ese correo.', 'danger')
+        except ValueError:
+            flash('Correo o contraseña no válidos (mínimo 6 caracteres).', 'danger')
+        except Exception:
+            logger.exception('Error al registrar usuario')
+            flash('No se pudo completar el registro.', 'danger')
     return render_template('register.html')
 
 
 @auth_bp.route('/home')
+@login_required
 def home():
-    id_asesor = session.get('user_id')  # Suponiendo que el ID del asesor se guarda en la sesión
-    if not id_asesor:
-        return redirect(url_for('auth.login_view'))  # Redirige si no hay sesión iniciada
-
-    clientes = obtener_clientes(id_asesor)  # Obtiene la lista de clientes
+    clientes = obtener_clientes(session['user_id'])  # Obtiene la lista de clientes del asesor
     return render_template('home.html', clientes=clientes)
 
 @auth_bp.route('/add_cliente', methods=['GET', 'POST'])
+@login_required
 def add_cliente():
     if request.method == 'POST':
         nombre = request.form['nombre']
@@ -74,9 +106,10 @@ def add_cliente():
     return render_template('add_cliente.html')  # Carga el formulario para agregar cliente
 
 @auth_bp.route('/edit_cliente/<cliente_id>', methods=['GET', 'POST'])
+@login_required
 def edit_cliente(cliente_id):
+    cliente_data = cliente_del_asesor(cliente_id)  # 404 si no es de este asesor
     ref = db.reference('clientes/' + cliente_id)
-    cliente_data = ref.get()  # Obtiene los datos del cliente usando su ID
 
     if request.method == 'POST':
         # Obtener datos del formulario
@@ -104,34 +137,30 @@ def logout():
     return redirect(url_for('auth.login_view'))  # Redirige a la página de inicio de sesión
 
 
-@auth_bp.route('/eliminar_cliente/<cliente_id>', methods=['GET'])
+@auth_bp.route('/eliminar_cliente/<cliente_id>', methods=['POST'])
+@login_required
 def eliminar_cliente(cliente_id):
-    # Eliminar el cliente con el ID proporcionado
+    cliente_del_asesor(cliente_id)  # 404 si no es de este asesor
     try:
-        # Obtener la referencia al cliente específico en la base de datos
-        cliente_ref = db.reference(f'clientes/{cliente_id}')
-        
-        # Eliminar el cliente de la base de datos
-        cliente_ref.delete()
-        
+        db.reference(f'clientes/{cliente_id}').delete()
         flash('Cliente eliminado exitosamente', 'success')
-    except Exception as e:
-        flash(f'Error al eliminar el cliente: {str(e)}', 'danger')
-    
+    except Exception:
+        logger.exception('Error al eliminar cliente %s', cliente_id)
+        flash('No se pudo eliminar el cliente.', 'danger')
+
     return redirect(url_for('auth.home'))
 
 
 
 
 @auth_bp.route('/historial_cliente')
+@login_required
 def historial_cliente():
     id_asesor = session.get('user_id')
-    prestamos_ref = db.reference('prestamos').order_by_child('cliente_id').get()  # Suponiendo que el ID del asesor se guarda en la sesión
-    clientes_ref = db.reference('clientes').order_by_child('id_asesor').equal_to(id_asesor).get()  # Suponiendo que el ID del asesor se guarda en la sesión
-    movimientos_ref = db.reference('movimientos').order_by_child('prestamo_id').get()
-    catalogo_semanas_ref = db.reference('catalogo_semanas').get()
-    if not id_asesor:
-        return redirect(url_for('auth.login_view')) 
+    prestamos_ref = db.reference('prestamos').order_by_child('cliente_id').get() or {}
+    clientes_ref = db.reference('clientes').order_by_child('id_asesor').equal_to(id_asesor).get()
+    movimientos_ref = db.reference('movimientos').order_by_child('prestamo_id').get() or {}
+    catalogo_semanas_ref = db.reference('catalogo_semanas').get() or {}
     prestamos = []
     total = []
     sumaGeneralC = 0

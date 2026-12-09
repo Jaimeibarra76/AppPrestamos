@@ -3,11 +3,16 @@ services:
     name: appPrestamos
     env: python
     plan: free
-    region: oregon  
+    region: oregon
     buildCommand: "pip install -r requirements.txt"
-    startCommand: "gunicorn nombre_de_tu_app:app"  # O el comando que inicie tu app
+    startCommand: "gunicorn wsgi:app"
     envVars:
+      # Render genera una clave aleatoria segura
       - key: SECRET_KEY
-        value: tu_clave_secreta
-      - key: OTRO_ENV_VAR
-        value: valor
+        generateValue: true
+      # Contenido completo del JSON de la cuenta de servicio (configúralo en el panel de Render)
+      - key: FIREBASE_CONFIG
+        sync: false
+      # "Clave de API web" de Firebase (Configuración del proyecto → General)
+      - key: FIREBASE_API_KEY
+        sync: false
