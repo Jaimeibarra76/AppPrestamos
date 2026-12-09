@@ -3,18 +3,25 @@ from firebase_admin import credentials, db
 import os
 import json
 
+# En local, carga las variables del archivo .env (no se sube a Git).
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+# Producción (Render): FIREBASE_CONFIG con el contenido del JSON.
+# Local: FIREBASE_CREDENTIALS_FILE con la ruta al JSON descargado.
 firebase_config = os.getenv('FIREBASE_CONFIG')
+credentials_file = os.getenv('FIREBASE_CREDENTIALS_FILE')
 
-if not firebase_config:
-    raise ValueError("La variable de entorno FIREBASE_CONFIG no está configurada.")
+if firebase_config:
+    cred = credentials.Certificate(json.loads(firebase_config))
+elif credentials_file:
+    cred = credentials.Certificate(credentials_file)
+else:
+    raise ValueError("Configura FIREBASE_CONFIG o FIREBASE_CREDENTIALS_FILE (ver .env.example).")
 
-# Convertir el contenido JSON en un diccionario
-firebase_config_dict = json.loads(firebase_config)
-
-# Inicializar Firebase con las credenciales
-cred = credentials.Certificate(firebase_config_dict)
-
-#cred = credentials.Certificate("firebase_credentials.json")
 firebase_admin.initialize_app(cred, {
     'databaseURL': 'https://prestamos-c2d1c-default-rtdb.firebaseio.com/'  # Reemplaza esto con la URL de tu base de datos
 })
