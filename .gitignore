@@ -1,0 +1,10 @@
+# Credenciales: nunca subirlas al repositorio
+firebase_credentials.json
+*credentials*.json
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/

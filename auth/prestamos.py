@@ -1,20 +1,27 @@
-from flask import Blueprint, render_template, request, redirect, url_for, flash, make_response
+from flask import Blueprint, render_template, request, redirect, url_for, flash, abort
 from firebase_admin import db
 
 from datetime import datetime, timedelta
 import locale
+import logging
+
+from auth.seguridad import (login_required, clientes_del_asesor, cliente_del_asesor,
+                            prestamo_del_asesor, movimiento_del_asesor)
+
+logger = logging.getLogger(__name__)
 
 prestamos_bp = Blueprint('prestamos', __name__)
 
 
 
 @prestamos_bp.route('/ver_prestamos')
+@login_required
 def ver_prestamos():
     # Obtener la lista de préstamos de Firebase
-    prestamos_ref = db.reference('prestamos').order_by_child('cliente_id').get()  # Suponiendo que el ID del asesor se guarda en la sesión
-    clientes_ref = db.reference('clientes').order_by_child('id_asesor').get()  # Suponiendo que el ID del asesor se guarda en la sesión
+    prestamos_ref = db.reference('prestamos').order_by_child('cliente_id').get()
+    clientes_ref = clientes_del_asesor()  # Solo los clientes del asesor en sesión
     movimientos_ref = db.reference('movimientos').order_by_child('prestamo_id').get()
-    catalogo_semanas_ref = db.reference('catalogo_semanas').get()
+    catalogo_semanas_ref = db.reference('catalogo_semanas').get() or {}
     # Crear un diccionario con las claves de clientes mapeadas a sus nombres
     clientes = {cliente_key: cliente_data['nombre'] for cliente_key, cliente_data in clientes_ref.items()}
 
@@ -24,7 +31,9 @@ def ver_prestamos():
     if prestamos_ref:
         for prestamo_id, prestamo_data in prestamos_ref.items():
             cliente_id = prestamo_data.get('cliente_id')
-            cliente_nombre = clientes.get(cliente_id, 'Desconocido')  # Obtén el nombre del cliente de los datos precargados
+            if cliente_id not in clientes:
+                continue  # Préstamo de un cliente de otro asesor
+            cliente_nombre = clientes[cliente_id]
             
             semanas_id = prestamo_data.get('semanas_id', 0)
             catalogo_semanas = catalogo_semanas_ref.get(semanas_id, {})
@@ -69,9 +78,11 @@ def ver_prestamos():
 
 
 @prestamos_bp.route('/agregar_prestamo', methods=['GET', 'POST'])
+@login_required
 def agregar_prestamo():
     if request.method == 'POST':
         cliente_id = request.form['cliente_id']
+        cliente_del_asesor(cliente_id)  # 404 si el cliente no es de este asesor
         semanas_id = request.form['semanas']
         monto = float(request.form['monto'])
         pago = float(request.form['pago'])
@@ -105,19 +116,18 @@ def agregar_prestamo():
         return redirect(url_for('prestamos.ver_prestamos'))  # Redirige a la vista de préstamos
     catalogo_semanas = db.reference('catalogo_semanas').get() 
     # Obtener la lista de clientes para mostrar en el formulario
-    clientes = db.reference('clientes').get()
+    clientes = clientes_del_asesor()
     return render_template('agregar_prestamo.html', clientes=clientes ,catalogo_semanas=catalogo_semanas)
 
 
 @prestamos_bp.route('/ver_prestamos_cliente/<cliente_id>')
+@login_required
 def ver_prestamos_cliente(cliente_id):
-    # Obtener la lista de préstamos de Firebase
-    prestamos_ref = db.reference('prestamos').order_by_child('cliente_id').get()  # Suponiendo que el ID del asesor se guarda en la sesión
-    clientes_ref = db.reference('clientes').order_by_child('id_asesor').get()  # Suponiendo que el ID del asesor se guarda en la sesión
-    movimientos_ref = db.reference('movimientos').order_by_child('prestamo_id').get()
-    cliente_ref = db.reference('clientes').child(cliente_id).get()
-    clientes = {cliente_key: cliente_data['nombre'] for cliente_key, cliente_data in clientes_ref.items()}
+    cliente_ref = cliente_del_asesor(cliente_id)  # 404 si no es de este asesor
     cliente_nombre = cliente_ref.get('nombre')
+    # Obtener la lista de préstamos de Firebase
+    prestamos_ref = db.reference('prestamos').order_by_child('cliente_id').get()
+    movimientos_ref = db.reference('movimientos').order_by_child('prestamo_id').get()
 
     prestamos = []  # Lista para almacenar los préstamos del cliente específico
 
@@ -159,7 +169,9 @@ def ver_prestamos_cliente(cliente_id):
     return render_template('ver_prestamos_cliente.html', prestamos=prestamos, cliente_id=cliente_id, nombreCliente = cliente_nombre)
 
 @prestamos_bp.route('/ver_movimientos/<prestamo_id>')
+@login_required
 def ver_movimientos(prestamo_id):
+    prestamo_del_asesor(prestamo_id)  # 404 si no existe o no es de este asesor
     try:
         locale.setlocale(locale.LC_TIME, 'es_US.UTF-8')  # Intenta usar español de EE.UU.
     except locale.Error:
@@ -257,10 +269,14 @@ def ver_movimientos(prestamo_id):
                            Semanas=cantidad_semanas,es_lunes= es_lunes, fecha_inicio = fecha_inicio_formateada, fecha_termino = fecha_termino_formateada,
                            multa_semanas=multa_semanas,cantidadCmulta = cantidadCmulta, estado= estado, PagoxSemana=pagoxSemana, CantidadPagar=cantidadPagar ,cliente_nombre=cliente_nombre)
 
-@prestamos_bp.route('/agregar_pago/<prestamo_id>', methods=['GET', 'POST'])
+# Solo POST: el formulario de pago está dentro de ver_movimientos.html
+# (la plantilla agregar_pago.html no existe, así que el GET daba error 500).
+@prestamos_bp.route('/agregar_pago/<prestamo_id>', methods=['POST'])
+@login_required
 def agregar_pago(prestamo_id):
+    prestamo_del_asesor(prestamo_id)  # 404 si no existe o no es de este asesor
     if request.method == 'POST':
-       
+
         movimientos_ref = db.reference('movimientos').get()
         prestamo_ref = db.reference(f'prestamos/{prestamo_id}')
         prestamo_data = prestamo_ref.get() or {}
@@ -353,12 +369,11 @@ def agregar_pago(prestamo_id):
                 prestamo_ref.update({
                     'estado' : 'Pagado'
                 })
-        return redirect(url_for('prestamos.ver_movimientos', prestamo_id=prestamo_id))
-
-    return render_template('agregar_pago.html', prestamo_id=prestamo_id)
+    return redirect(url_for('prestamos.ver_movimientos', prestamo_id=prestamo_id))
 
 
 @prestamos_bp.route('/catalogo_semanas', methods=['GET', 'POST'])
+@login_required
 def catalogo_semanas():
     if request.method == 'POST':
         # Obtener los datos del formulario
@@ -382,36 +397,30 @@ def catalogo_semanas():
     return render_template('semanas.html', registros=registros)
 
 
-@prestamos_bp.route('/eliminar_prestamo/<prestamo_id>', methods=['GET'])
+@prestamos_bp.route('/eliminar_prestamo/<prestamo_id>', methods=['POST'])
+@login_required
 def eliminar_prestamo(prestamo_id):
-    # Eliminar el cliente con el ID proporcionado
+    prestamo_del_asesor(prestamo_id)  # 404 si no existe o no es de este asesor
     try:
-        # Obtener la referencia al cliente específico en la base de datos
-        prestamos_ref = db.reference(f'prestamos/{prestamo_id}')
-        
-        # Eliminar el cliente de la base de datos
-        prestamos_ref.delete()
-        
+        db.reference(f'prestamos/{prestamo_id}').delete()
+        flash('Préstamo eliminado', 'success')
+    except Exception:
+        logger.exception('Error al eliminar préstamo %s', prestamo_id)
+        flash('No se pudo eliminar el préstamo.', 'danger')
 
-    except Exception as e:
-        flash(f'Error al eliminar el cliente: {str(e)}', 'danger')
-    
     return redirect(url_for('prestamos.ver_prestamos'))
 
-@prestamos_bp.route('/eliminar_movimiento/<movimiento_id>,<prestamo_id>', methods=['GET'])
+@prestamos_bp.route('/eliminar_movimiento/<movimiento_id>,<prestamo_id>', methods=['POST'])
+@login_required
 def eliminar_movimiento(movimiento_id, prestamo_id):
-
-    # Eliminar el cliente con el ID proporcionado
+    movimiento = movimiento_del_asesor(movimiento_id)  # 404 si no es de este asesor
+    if movimiento.get('prestamo_id') != prestamo_id:
+        abort(404)
     try:
-        # Obtener la referencia al cliente específico en la base de datos
-        prestamos_ref = db.reference(f'movimientos/{movimiento_id}')
-        
-        # Eliminar el cliente de la base de datos
-        prestamos_ref.delete()
-        
+        db.reference(f'movimientos/{movimiento_id}').delete()
+    except Exception:
+        logger.exception('Error al eliminar movimiento %s', movimiento_id)
+        flash('No se pudo eliminar el movimiento.', 'danger')
 
-    except Exception as e:
-        flash(f'Error al eliminar el cliente: {str(e)}', 'danger')
-    
     return redirect(url_for('prestamos.ver_movimientos', prestamo_id=prestamo_id))
 

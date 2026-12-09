@@ -107,7 +107,7 @@
                             <td >${{ '{:,.2f}'.format(movimiento.totalPen) }}</td>
                             <td >${{ '{:,.2f}'.format(movimiento.totalCMulta) }}</td>
                             <td class="no-pdf">
-                                <a href="{{ url_for('prestamos.eliminar_movimiento', movimiento_id=movimiento.id , prestamo_id=prestamo_id) }}" class="btn btn-danger" title="Eliminar"><i class="fas fa-trash"></i></a>
+                                <form method="POST" action="{{ url_for('prestamos.eliminar_movimiento', movimiento_id=movimiento.id , prestamo_id=prestamo_id) }}" style="display:inline" onsubmit="return confirm(\'¿Seguro que deseas eliminarlo?\');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="btn btn-danger" title="Eliminar"><i class="fas fa-trash"></i></button></form>
                                 <button class="btn btn-primary btn-imprimir" 
                                         data-semana="{{ movimiento.semana }}"
                                         data-fechapago="{% if movimiento.fechaPago %}{{ movimiento.fechaPago.strftime('%d/%m/%Y') }}{% else %}Sin fecha{% endif %}"
@@ -203,6 +203,7 @@
                     </button>
                 </div>
                 <form method="POST" action="{{ url_for('prestamos.agregar_pago', prestamo_id=prestamo_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="modal-body">
                         <div class="form-group">
                             <label for="monto">Monto a Pagar</label>

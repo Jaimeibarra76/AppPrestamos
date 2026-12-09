@@ -1,4 +1,5 @@
-firebase-admin
-requests
-flask
-gunicorn
+firebase-admin>=6.5
+requests>=2.31
+flask>=3.0
+flask-wtf>=1.2
+gunicorn>=22.0
